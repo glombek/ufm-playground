@@ -34,7 +34,10 @@ export function playgroundUrl(state: PlaygroundState) {
 
 export function encodeState(state: PlaygroundState) {
   const bytes = new TextEncoder().encode(JSON.stringify(state));
-  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  // In chunks, as spreading too many arguments into one call throws (from ~125k bytes)
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 export function decodeState(hash: string): PlaygroundState | undefined {
