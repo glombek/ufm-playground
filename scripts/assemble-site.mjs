@@ -3,8 +3,8 @@
 //   node scripts/assemble-site.mjs <out> <latest build> [other builds…]
 //
 // The latest build (from main) is the whole site at the root, and its playground is also in its own
-// folder (e.g. /v18/), so links can stay on a version. The other builds (release/v* branches) are
-// each just a playground in their own folder (/v17/, /v19/…). Each build's Umbraco version comes
+// folder (e.g. /v19/), so links can stay on a version. The other builds (release/v* branches) are
+// each just a playground in their own folder (/v18/, /v17/, /v20/…). Each build's Umbraco version comes
 // from its umbraco-version.json. Writes /versions.json, for the playground's version picker.
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

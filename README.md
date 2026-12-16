@@ -65,9 +65,9 @@ Each Umbraco major version has its own playground, built from its own branch:
 
 | Branch | Umbraco | Served at |
 | --- | --- | --- |
-| `main` | The latest release | `/`, and its own folder (e.g. `/v18/`) |
-| `release/v17`, … | Older majors | `/v17/`, … |
-| `release/v19`, … | Pre-releases (RCs) | `/v19/`, … only, until released |
+| `main` | The latest release | `/`, and its own folder (e.g. `/v19/`) |
+| `release/v18`, `release/v17`, … | Older majors | `/v18/`, `/v17/`, … |
+| `release/v20`, … | Pre-releases (RCs) | `/v20/`, … only, until released |
 
 - Upgrade a version (e.g. a minor release that changes UFM) on its branch, like any other change. Pushing it redeploys everything.
 - For a new major: cut `release/vNN` from `main` for the current version, then bump `main`. Pre-releases live on their own `release/vNN` branch until they're released, then move to `main`.
