@@ -342,6 +342,17 @@ export class UfmPlaygroundAppElement extends LitElement {
     setTimeout(() => (this._copied = false), 2000);
   }
 
+  /**
+   * Opens a new GitHub issue with the Umbraco version and a link to the example, on this version's
+   * own folder so it opens the same major. It's built when needed, rather than on every render, as
+   * a big state makes a big URL. Examples from a real site (via the bookmarklet) aren't included.
+   */
+  #reportIssue() {
+    const example = this._exact ? undefined : `${fixedVersionUrl()}#${encodeState(this.#state(false))}`;
+    window.open(issueUrl(UMBRACO_VERSION, example), '_blank', 'noopener');
+    track('Report issue', { fromSite: this._exact });
+  }
+
   #onVersion(e: Event) {
     const major = (e.target as HTMLElement & { value: string }).value;
     if (!this._versions || major === MAJOR) return;
@@ -401,11 +412,10 @@ export class UfmPlaygroundAppElement extends LitElement {
             id="report-issue"
             look="outline"
             color="default"
-            label="Report an issue"
-            title="Report a problem with the playground on GitHub, with a link to this example"
-            href=${issueUrl(UMBRACO_VERSION, `${location.origin}${location.pathname}#${encodeState(this.#state(false))}`)}
-            target="_blank"
-            @click=${() => track('Report issue')}>
+            label="Report an issue (opens in a new tab)"
+            title="Report a problem with the playground on GitHub (opens in a new tab)"
+            @click=${this.#reportIssue}
+            @auxclick=${(e: MouseEvent) => e.button === 1 && this.#reportIssue()}>
             <uui-icon name="icon-bug"></uui-icon> Report an issue
           </uui-button>
         </div>
