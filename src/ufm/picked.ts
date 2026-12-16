@@ -125,11 +125,12 @@ function guidOf(token: string, udis: boolean): string | undefined {
   return guid && GUID.test(guid) ? guid : undefined;
 }
 
-/** A key's name; nothing for a UDI the component can't read; a plain name as it is. */
+/** A key's name; nothing for keys the component can't read; a plain name as it is. */
 function stringName(item: string, udis: boolean): Array<string> {
   const guid = guidOf(item, udis);
   if (guid) return [nameForKey(guid)];
-  return UDI.test(item) || !item ? [] : [item];
+  // Keys the component can't read (a UDI, or comma-separated keys) show nothing, as in Umbraco
+  return !item || item.split(',').some((token) => isKey(token.trim())) ? [] : [item];
 }
 
 function objectName(item: unknown, component: string): Array<string> {
