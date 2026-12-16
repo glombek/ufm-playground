@@ -42,7 +42,7 @@ export const KINDS: Record<ValueKind, { label: string; description: string; icon
   number: { label: 'Number', description: 'A numeric or slider.', icon: 'icon-autofill' },
   list: { label: 'List', description: 'Repeatable textstrings, a checkbox list or a dropdown.', icon: 'icon-ordered-list' },
   tags: { label: 'Tags', description: 'Tags.', icon: 'icon-tags' },
-  names: { label: 'Picked items', description: 'A content, media, member or element picker. Names are shown as entered, not looked up.', icon: 'icon-document' },
+  names: { label: 'Picked items', description: 'A content, media, member or element picker. Templates get made-up keys, as in Umbraco, and umbContentName and friends show the names as entered.', icon: 'icon-document' },
   links: { label: 'Links', description: 'A multi URL picker.', icon: 'icon-link' },
   blocks: { label: 'Nested blocks', description: 'A block list.', icon: 'icon-thumbnail-list' },
   object: { label: 'JSON', description: 'Anything else, e.g. a colour picker\'s { "label", "value" }.', icon: 'icon-brackets' },
@@ -50,8 +50,14 @@ export const KINDS: Record<ValueKind, { label: string; description: string; icon
 
 const PRIORITY: Array<ValueKind> = ['links', 'names', 'blocks', 'richText', 'list', 'object', 'number', 'boolean', 'text'];
 
-export function inferKind(usage: AliasUsage): ValueKind {
-  if (usage.members.size > 0 && !usage.hints.has('links') && !usage.hints.has('blocks')) return 'object';
+/**
+ * Guesses a kind of value from how the template uses an alias.
+ * @param legacy Guess as before picked items were given to templates as keys, when an alias used
+ *   with a name component and with members (e.g. `{umbContentName: page} ${ page.name }`) was JSON.
+ *   Embeds without a `kinds` attribute keep that guess, so they render as they always have.
+ */
+export function inferKind(usage: AliasUsage, legacy = false): ValueKind {
+  if (usage.members.size > 0 && !usage.hints.has('links') && !usage.hints.has('blocks') && (legacy || !usage.hints.has('names'))) return 'object';
   const kind = PRIORITY.find((kind) => usage.hints.has(kind)) ?? 'text';
   // Lists can't tell what made them, but the alias might
   return kind === 'list' && /tags?$/i.test(usage.alias) ? 'tags' : kind;

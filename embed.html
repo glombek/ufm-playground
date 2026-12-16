@@ -58,6 +58,7 @@
     <ul>
       <li><code>template</code>: the UFM template.</li>
       <li><code>values</code>: JSON property values (plus <code>$settings</code> and <code>$index</code>), or an array of them for several blocks. Rich text is <code>{"markup": "&lt;p&gt;…&lt;/p&gt;"}</code>; picked content is a name or array of names; links are <code>[{"name": "…", "url": "…"}]</code>.</li>
+      <li><code>kinds</code> (optional): the kind of value each property holds, e.g. <code>{"page": "names"}</code>, as the playground's embed code gives. With it, values are given to the template as the playground gives them (picked content as made-up keys, as in Umbraco, so <code>${ page[0] }</code> doesn't show a name). Without it, values are given as they are and kinds are guessed from the template.</li>
       <li><code>mode</code>: <code>block</code> (default), <code>collection</code> or <code>description</code>.</li>
       <li><code>icon</code>: the block's icon, e.g. <code>icon-article</code>.</li>
       <li><code>show-template</code>: show the template above the preview.</li>

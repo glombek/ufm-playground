@@ -20,6 +20,7 @@ import { decodeState, encodeState, type PlaygroundState } from '../state.js';
 import { fixedVersionUrl, getDeployedVersions, inVersionFolder, latestVersionUrl, MAJOR, UMBRACO_VERSION, type DeployedVersion, type DeployedVersions } from '../versions.js';
 import { getCatalogue, getTerms, hasTerm, startUfm } from '../ufm/runtime.js';
 import { iconNames } from '../ufm/ui.js';
+import { pickerOf, withPickedKeys, type PickerComponent } from '../ufm/picked.js';
 import { EXAMPLES } from './examples.js';
 
 type Values = Record<string, unknown>;
@@ -138,6 +139,7 @@ export class UfmPlaygroundAppElement extends LitElement {
       const settings = this.#syncPlaceholders(block.settings, block.restSettings, block.kept, analysis.settings, given ? (($settings as Values) ?? {}) : undefined, kinds, '$settings.');
       return { props: props.used, rest: props.rest, settings: settings.used, restSettings: settings.rest, kept: new Set([...props.kept, ...settings.kept]) };
     });
+    this.#addPickerDiagnostics(analysis);
     this._analysis = analysis;
     this._markup = await context.parse(this._template, this._mode !== 'description');
     this.#updateLanguageData(catalogue);
@@ -230,6 +232,41 @@ export class UfmPlaygroundAppElement extends LitElement {
     }
   }
 
+  /** The picked items notes added to the current analysis, so they can be replaced. */
+  #pickerDiagnostics = new WeakSet<Diagnostic>();
+
+  /**
+   * Picked items are given to templates as keys, as in Umbraco, so a template printing them (or an
+   * item of them) as text doesn't show their names. Only where it prints them: `${ page.length }`,
+   * `${ page ? 'Yes' : 'No' }` and `${ page.map(…) }` are fine.
+   */
+  #addPickerDiagnostics(analysis: Analysis) {
+    analysis.diagnostics = analysis.diagnostics.filter((d) => !this.#pickerDiagnostics.has(d));
+    const block = this._blocks[0];
+    if (!block) return;
+    const shapes: Record<PickerComponent, string> = {
+      umbContentName: '[{ "type": "document", "unique": "…" }]',
+      umbMemberName: 'a string of comma-separated keys',
+      umbElementName: '["…"]',
+    };
+    const add = (message: string) => {
+      const diagnostic: Diagnostic = { severity: 'info', message };
+      this.#pickerDiagnostics.add(diagnostic);
+      analysis.diagnostics.push(diagnostic);
+    };
+    for (const [alias, usage] of analysis.properties) {
+      if (!usage.printed || block.props.get(alias)?.kind !== 'names') continue;
+      const component = pickerOf(usage) ?? 'umbContentName';
+      add(
+        `"${alias}" holds picked items, which Umbraco gives templates as keys (${shapes[component]}) rather than names, so \${ ${alias} } or {=${alias}} won't show their names. Use {${component}: ${alias}} for those.`,
+      );
+    }
+    for (const [alias, usage] of analysis.settings) {
+      if (!usage.printed || block.settings.get(alias)?.kind !== 'names') continue;
+      add(`"$settings.${alias}" holds picked items, which Umbraco gives templates as keys (${shapes.umbContentName}) rather than names, so \${ $settings.${alias} } won't show their names.`);
+    }
+  }
+
   // ---- State --------------------------------------------------------------------------------
 
   #toValues(placeholders: Map<string, Placeholder>) {
@@ -251,6 +288,14 @@ export class UfmPlaygroundAppElement extends LitElement {
     if (block.settings.size || Object.keys(restSettings).length) item.$settings = { ...restSettings, ...this.#toValues(block.settings) };
     item.$index = index;
     return item;
+  }
+
+  /** What a block's label is given: its values, with picked items' names swapped for made-up keys, as Umbraco would have (see picked.ts). */
+  #labelValues(block: Block, index: number): Values {
+    const pickers = new Map<string, PickerComponent | undefined>();
+    block.props.forEach((p, alias) => p.kind === 'names' && pickers.set(alias, pickerOf(this._analysis?.properties.get(alias))));
+    block.settings.forEach((p, alias) => p.kind === 'names' && pickers.set(`$settings.${alias}`, pickerOf(this._analysis?.settings.get(alias))));
+    return withPickedKeys(this.#blockValues(block, index), pickers);
   }
 
   /** The playground's state, optionally without the values the template doesn't use. */
@@ -303,6 +348,11 @@ export class UfmPlaygroundAppElement extends LitElement {
       return { ...b, [group]: new Map(b[group]).set(alias, convertPlaceholder(other, placeholder.kind, usage)) };
     });
     this.#remembered.set(group === 'settings' ? `$settings.${alias}` : alias, placeholder);
+    if (kindChanged && this._analysis) {
+      const analysis = { ...this._analysis };
+      this.#addPickerDiagnostics(analysis);
+      this._analysis = analysis;
+    }
     // The kind of value may have changed, which changes what's worth completing
     if (this.#catalogue) this.#updateLanguageData(this.#catalogue);
     this.#saveState();
@@ -468,7 +518,7 @@ export class UfmPlaygroundAppElement extends LitElement {
       case 'values': {
         const empty: Values = { $index: this._blocks.length };
         if (this._analysis?.settings.size) empty.$settings = {};
-        return json([...this._blocks.map((b, i) => this.#blockValues(b, i)), empty]);
+        return json([...this._blocks.map((b, i) => this.#labelValues(b, i)), empty]);
       }
       case 'analysis': {
         const describe = (usages?: Map<string, AliasUsage>) =>
@@ -513,7 +563,7 @@ export class UfmPlaygroundAppElement extends LitElement {
           <ufm-preview-core .template=${this._template} mode="description" .exactValues=${true}></ufm-preview-core>
         </uui-box>`;
       case 'collection': {
-        const rows = [...this._blocks.map((b, i) => this.#blockValues(b, i)), { $empty: true }];
+        const rows = [...this._blocks.map((b, i) => this.#labelValues(b, i)), { $empty: true }];
         return html`
           <uui-box headline="Collection">
             <ufm-preview-core
@@ -573,7 +623,7 @@ export class UfmPlaygroundAppElement extends LitElement {
       .label=${label}
       .icon=${icon}
       block-name=${blockName}
-      .labelValue=${(block: Block, index: number) => this.#blockValues(block, index)}
+      .labelValue=${(block: Block, index: number) => this.#labelValues(block, index)}
       .renderBlockEditor=${(block: Block, index: number) => this.#renderValueEditors(block, index)}
       @add=${this.#addBlock}
       @duplicate=${(e: CustomEvent<number>) => this.#duplicateBlock(e.detail)}

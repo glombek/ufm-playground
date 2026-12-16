@@ -17,6 +17,14 @@ export interface AliasUsage {
   nestedAliases: Set<string>;
   /** Properties accessed on the value, e.g. `colour.label`. */
   members: Set<string>;
+  /** The components showing picked items' names it's used with, e.g. `umbContentName`. */
+  pickers: Set<string>;
+  /**
+   * Whether the template prints its value, or an item of it, as text: `{=alias}`, or an expression
+   * whose result is `alias`, `alias[0]`, `alias.join(…)` or `alias` concatenated or passed to a
+   * filter. Not set for members (`alias.length`), conditions or other method calls.
+   */
+  printed: boolean;
 }
 
 export interface Diagnostic {
@@ -127,7 +135,7 @@ function withRange(analysis: Analysis, match: RegExpMatchArray, analyseToken: ()
 function usage(map: Map<string, AliasUsage>, alias: string): AliasUsage {
   let entry = map.get(alias);
   if (!entry) {
-    entry = { alias, hints: new Set(), nestedAliases: new Set(), members: new Set() };
+    entry = { alias, hints: new Set(), nestedAliases: new Set(), members: new Set(), pickers: new Set(), printed: false };
     map.set(alias, entry);
   }
   return entry;
@@ -159,8 +167,11 @@ function analyseComponent(prefix: string, content: string, source: string, analy
   }
 
   const entry = usage(analysis.properties, alias);
-  if (['umbContentName', 'umbMemberName', 'umbElementName'].includes(component.alias)) entry.hints.add('names');
-  if (component.alias === 'umbLink') entry.hints.add('links');
+  if (['umbContentName', 'umbMemberName', 'umbElementName'].includes(component.alias)) {
+    entry.hints.add('names');
+    entry.pickers.add(component.alias);
+  } else if (component.alias === 'umbLink') entry.hints.add('links');
+  else entry.printed = true;
 
   for (const filter of filters) {
     const [name] = filter.split(':').map((x) => x.trim());
@@ -222,7 +233,52 @@ function analyseExpression(expression: string, source: string, analysis: Analysi
     });
   }
 
-  if (ast) walk(ast, new Set(), { analysis, options, source });
+  if (ast) {
+    walk(ast, new Set(), { analysis, options, source });
+    markPrinted(ast, analysis, options);
+  }
+}
+
+/**
+ * Marks the properties an expression prints as text (see `AliasUsage.printed`): its result, or
+ * what's concatenated, chosen between (`a || b`, `c ? a : b`) or filtered to make it.
+ */
+function markPrinted(node: Node | undefined, analysis: Analysis, options: AnalysisOptions) {
+  if (!node) return;
+  const printed = printedUsage(node, analysis);
+  if (printed) {
+    printed.printed = true;
+    return;
+  }
+  switch (node.type) {
+    case 'Binary':
+      if (node.operator === '|' || node.operator === '|>') markPrinted(node.left, analysis, options);
+      else if (['+', '||', '??'].includes(node.operator)) {
+        markPrinted(node.left, analysis, options);
+        markPrinted(node.right, analysis, options);
+      }
+      return;
+    case 'Ternary':
+      markPrinted(node.trueExpr, analysis, options);
+      markPrinted(node.falseExpr, analysis, options);
+      return;
+    case 'Invoke':
+      // A filter called as a function prints its first argument, e.g. truncate(alias, 10)
+      if (!node.method && node.receiver?.type === 'ID' && options.filters.includes(node.receiver.value)) markPrinted(node.arguments?.[0], analysis, options);
+      return;
+  }
+}
+
+/** The property a node prints as it is, or an item of: `alias`, `$settings.alias`, `alias[0]`, `alias.at(0)` or `alias.join(…)`. */
+function printedUsage(node: Node, analysis: Analysis): AliasUsage | undefined {
+  const property = (n: Node | undefined) => {
+    if (n?.type === 'ID') return analysis.properties.get(n.value);
+    if (n?.type === 'Getter' && n.receiver?.type === 'ID' && n.receiver.value === '$settings') return analysis.settings.get(n.name);
+    return undefined;
+  };
+  if (node.type === 'Index') return property(node.receiver);
+  if (node.type === 'Invoke' && (node.method === 'join' || node.method === 'at')) return property(node.receiver);
+  return property(node);
 }
 
 interface WalkContext {
