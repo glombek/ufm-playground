@@ -17,6 +17,7 @@ import './embed-dialog.js';
 import { setUfmLanguageData } from '../editors/ufm-language/data.js';
 import { track } from '../analytics.js';
 import { decodeState, encodeState, type PlaygroundState } from '../state.js';
+import { issueUrl } from './issue-link.js';
 import { fixedVersionUrl, getDeployedVersions, inVersionFolder, latestVersionUrl, MAJOR, UMBRACO_VERSION, type DeployedVersion, type DeployedVersions } from '../versions.js';
 import { getCatalogue, getTerms, hasTerm, startUfm } from '../ufm/runtime.js';
 import { iconNames } from '../ufm/ui.js';
@@ -395,6 +396,17 @@ export class UfmPlaygroundAppElement extends LitElement {
                history.pushState unless they have a target, so this one needs one to navigate -->
           <uui-button look="outline" color="default" label="Get the bookmarklet" title="Send labels from your Umbraco site to the playground" href="/bookmarklet/" target="_top">
             <uui-icon name="icon-bookmark"></uui-icon> Bookmarklet
+          </uui-button>
+          <uui-button
+            id="report-issue"
+            look="outline"
+            color="default"
+            label="Report an issue"
+            title="Report a problem with the playground on GitHub, with a link to this example"
+            href=${issueUrl(UMBRACO_VERSION, `${location.origin}${location.pathname}#${encodeState(this.#state(false))}`)}
+            target="_blank"
+            @click=${() => track('Report issue')}>
+            <uui-icon name="icon-bug"></uui-icon> Report an issue
           </uui-button>
         </div>
       </header>

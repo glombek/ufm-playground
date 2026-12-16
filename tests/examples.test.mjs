@@ -127,8 +127,57 @@ const blankOk = blank.empty === '' && blank.blankWarning;
 console.log(`${blankOk ? '✓' : '✗'} Blank label warning${blankOk ? '' : ` ${JSON.stringify(blank)}`}`);
 if (!blankOk) failures++;
 
-// embed.js from another origin. <ufm-preview> loads the version's renderer, <ufm-preview-core>.
 const { version: umbracoVersion } = await (await fetch(`${base}umbraco-version.json`)).json();
+
+// "Report an issue" opens a new GitHub issue with the Umbraco version and a link to the example (the
+// same link as "Copy link"), or, if that would make the URL too long, asks for the link to be pasted
+const readIssueLink = async () => {
+  const href = await page.evaluate(() => document.querySelector('ufm-playground-app').shadowRoot.querySelector('#report-issue').href);
+  const url = new URL(href);
+  return { href, page: `${url.origin}${url.pathname}`, body: url.searchParams.get('body') ?? '' };
+};
+const issueState = { template: 'Issue: {=heading}', mode: 'block', values: { heading: 'Reported heading' }, kinds: { heading: 'text' } };
+current = 'report an issue';
+await page.goto(`${base}#${encode(issueState)}`);
+await page.reload();
+await page.waitForTimeout(3000);
+// Copy link writes to the clipboard, so check it's the same link as the one in the issue
+await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+await page.locator('ufm-playground-app uui-button[label="Copy link"]').click();
+const copied = await page.evaluate(() => navigator.clipboard.readText());
+const issue = await readIssueLink();
+const issueOk =
+  issue.page === 'https://github.com/glombek/ufm-playground/issues/new' &&
+  issue.body.includes(`**Umbraco version:** ${umbracoVersion}\n`) &&
+  issue.body.includes(`**Example:** ${copied}\n`) &&
+  decode(new URL(copied).hash).template === issueState.template &&
+  /<!--[^>]*remove it[^>]*private information[^>]*-->/.test(issue.body);
+console.log(`${issueOk ? '✓' : '✗'} Report an issue link${issueOk ? '' : ` ${JSON.stringify({ copied, issue })}`}`);
+if (!issueOk) failures++;
+
+// Changing the template updates the link
+await page.locator('ufm-playground-app uui-select').first().locator('select').selectOption({ label: 'Truncate' });
+await page.waitForTimeout(1000);
+const updated = await readIssueLink();
+const updatedExample = updated.body.match(/\*\*Example:\*\* (\S+)/)?.[1];
+const updatedOk = !!updatedExample && decode(new URL(updatedExample).hash).template === decode(await page.evaluate(() => location.hash)).template;
+console.log(`${updatedOk ? '✓' : '✗'} Report an issue link follows the template${updatedOk ? '' : ` ${JSON.stringify(updated)}`}`);
+if (!updatedOk) failures++;
+
+current = 'report an issue (long example)';
+await page.goto(`${base}#${encode({ template: `Long: ${'{=heading} '.repeat(1000)}` })}`);
+await page.reload();
+await page.waitForTimeout(3000);
+const long = await readIssueLink();
+const longOk =
+  long.href.length <= 8000 &&
+  long.body.includes(`**Umbraco version:** ${umbracoVersion}\n`) &&
+  !long.body.includes(base) &&
+  /<!--[^>]*Copy link[^>]*private information[^>]*-->/.test(long.body);
+console.log(`${longOk ? '✓' : '✗'} Report an issue link for a long example${longOk ? '' : ` ${JSON.stringify(long)}`}`);
+if (!longOk) failures++;
+
+// embed.js from another origin. <ufm-preview> loads the version's renderer, <ufm-preview-core>.
 const major = umbracoVersion.split('.')[0];
 const blogPages = {
   '/': `<ufm-preview template='{=heading} <uui-tag color="positive">New</uui-tag>' values='{"heading":"Embedded"}' playground></ufm-preview>`,
