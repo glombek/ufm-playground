@@ -12,7 +12,7 @@ declare const __UMBRACO_VERSION__: string;
 const LATEST = __UMBRACO_VERSION__.split('.')[0];
 
 /** Properties that can be set from script, as well as by attribute. */
-const PROPERTIES = ['template', 'values', 'mode', 'icon', 'showTemplate', 'editable', 'playground'];
+const PROPERTIES = ['template', 'values', 'kinds', 'mode', 'icon', 'showTemplate', 'editable', 'playground'];
 
 /** Attributes that apply to `<ufm-preview>` itself, rather than being passed to the renderer. */
 const OWN_ATTRIBUTES = new Set(['version', 'id', 'class', 'style', 'slot']);

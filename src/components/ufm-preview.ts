@@ -7,8 +7,12 @@
  *
  * - `values`: a JSON object of property values (plus `$settings`), or an array of them for several
  *   blocks. Any alias the template uses that isn't given gets a placeholder value. Picked items are
- *   given as names (e.g. `{"page": ["Contact us"]}`), which are swapped for made-up keys, as
- *   templates would see in Umbraco.
+ *   given as names (e.g. `{"page": ["Contact us"]}`).
+ * - `kinds`: optional, a JSON object of the kind of value each alias (or `$settings.alias`) holds,
+ *   as in the playground's share links, e.g. `{"page": "names"}`. With it, values are given to the
+ *   template as the playground gives them: picked items' names are swapped for made-up keys, as
+ *   templates would see in Umbraco. Without it (as in embeds made before it existed), values are
+ *   given as they are, and kinds are guessed as they always were, so those embeds render as before.
  * - `mode`: `block` (default), `collection` or `description`.
  * - `icon`: the block's icon, e.g. `icon-document`.
  * - `show-template`: also show the template.
@@ -17,7 +21,8 @@
  */
 import { css, html, LitElement, nothing } from '@umbraco-cms/backoffice/external/lit';
 import { analyse } from '../analysis/analyse.js';
-import { inferKind, samplePlaceholder, toRuntimeValue } from '../analysis/placeholders.js';
+import { fromRuntimeValue, inferKind, kindFromValue, samplePlaceholder, toRuntimeValue } from '../analysis/placeholders.js';
+import type { AliasUsage, ValueKind } from '../analysis/analyse.js';
 import { pickerOf, withPickedKeys, type PickerComponent } from '../ufm/picked.js';
 import { getCatalogue, startUfm } from '../ufm/runtime.js';
 import { startIcons } from '../ufm/ui.js';
@@ -30,6 +35,7 @@ export class UfmPreviewElement extends LitElement {
   static override properties = {
     template: { type: String },
     values: { type: Object },
+    kinds: { type: Object },
     mode: { type: String },
     icon: { type: String },
     showTemplate: { type: Boolean, attribute: 'show-template' },
@@ -45,6 +51,8 @@ export class UfmPreviewElement extends LitElement {
   private _edited?: string;
   /** Property values for one block, or an array of them for several. */
   values?: Values | Array<Values>;
+  /** The kind of value each alias (or `$settings.alias`) holds, as in share links. */
+  kinds?: Record<string, ValueKind>;
   mode: PreviewMode = 'block';
   icon = 'icon-document';
   showTemplate = false;
@@ -53,6 +61,8 @@ export class UfmPreviewElement extends LitElement {
   exactValues = false;
 
   private _items?: Array<Values>;
+  /** The kinds the values were given as, for the "Open in the UFM playground" link. */
+  #usedKinds: Record<string, ValueKind> = {};
 
   override connectedCallback() {
     super.connectedCallback();
@@ -66,7 +76,7 @@ export class UfmPreviewElement extends LitElement {
 
   override async willUpdate(changed: Map<string, unknown>) {
     if (changed.has('template')) this._edited = undefined;
-    if (changed.has('template') || changed.has('values') || changed.has('mode') || changed.has('_edited')) {
+    if (changed.has('template') || changed.has('values') || changed.has('kinds') || changed.has('mode') || changed.has('_edited')) {
       await startUfm();
       this._items = await this.#buildItems();
     }
@@ -95,26 +105,39 @@ export class UfmPreviewElement extends LitElement {
 
     // Fill in placeholders for anything the template uses that wasn't given
     const analysis = analyse(this.#template, await getCatalogue());
-    // Picked items' names are swapped for keys, as Umbraco would have (see picked.ts)
-    const pickers = new Map<string, PickerComponent | undefined>();
-    for (const [prefix, usages] of [['', analysis.properties], ['$settings.', analysis.settings]] as const) {
-      for (const [alias, usage] of usages) if (inferKind(usage) === 'names') pickers.set(prefix + alias, pickerOf(usage));
-    }
-    return given.map((values, index) => {
-      const item: Values = { ...values };
-      for (const [alias, usage] of analysis.properties) {
-        if (!(alias in item)) item[alias] = toRuntimeValue(samplePlaceholder(usage));
-      }
-      if (analysis.settings.size) {
-        const settings: Values = { ...((item.$settings as Values | undefined) ?? {}) };
-        for (const [alias, usage] of analysis.settings) {
-          if (!(alias in settings)) settings[alias] = toRuntimeValue(samplePlaceholder(usage));
+    const kinds = this.kinds && typeof this.kinds === 'object' ? this.kinds : undefined;
+    const usedKinds: Record<string, ValueKind> = {};
+    // Without `kinds`, values are used as they're given and kinds guessed as they always were, so
+    // embeds made before `kinds` existed render as they always have. With it, values are given as
+    // the playground gives them, picked items' names swapped for made-up keys (see picked.ts).
+    const fill = (target: Values, usages: Map<string, AliasUsage>, prefix: string, first: boolean) => {
+      const pickers = new Map<string, PickerComponent | undefined>();
+      for (const [alias, usage] of usages) {
+        const has = alias in target;
+        const kind = !kinds ? inferKind(usage, true) : (kinds[prefix + alias] ?? (has ? kindFromValue(target[alias], inferKind(usage)) : inferKind(usage)));
+        if (first) usedKinds[prefix + alias] = kind;
+        if (!has) target[alias] = toRuntimeValue(samplePlaceholder(usage, kind));
+        else if (kinds) {
+          try {
+            target[alias] = toRuntimeValue(fromRuntimeValue(target[alias], kind));
+          } catch {
+            // e.g. invalid JSON: left as it is
+          }
         }
-        item.$settings = settings;
+        if (kinds && kind === 'names') pickers.set(alias, pickerOf(usage));
+      }
+      return pickers.size ? withPickedKeys(target, pickers) : target;
+    };
+    const items = given.map((values, index) => {
+      let item: Values = fill({ ...values }, analysis.properties, '', index === 0);
+      if (analysis.settings.size) {
+        item = { ...item, $settings: fill({ ...((item.$settings as Values | undefined) ?? {}) }, analysis.settings, '$settings.', index === 0) };
       }
       item.$index ??= index;
-      return withPickedKeys(item, pickers);
+      return item;
     });
+    this.#usedKinds = usedKinds;
+    return items;
   }
 
   override render() {
@@ -122,7 +145,7 @@ export class UfmPreviewElement extends LitElement {
       ${this.editable ? this.#renderEditableTemplate() : this.showTemplate ? html`<pre class="template"><code>${this.template}</code></pre>` : nothing}
       ${this._items ? this.#renderPreview(this._items) : html`<div class="loading">Loading UFM…</div>`}
       ${this.playground
-        ? html`<a class="playground" href=${playgroundUrl({ template: this.#template, values: this.values, mode: this.mode })} target="_blank">Open in the UFM playground ↗</a>`
+        ? html`<a class="playground" href=${playgroundUrl({ template: this.#template, values: this.values, mode: this.mode, kinds: this.#usedKinds })} target="_blank">Open in the UFM playground ↗</a>`
         : nothing}
     `;
   }

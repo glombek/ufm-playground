@@ -11,17 +11,20 @@
 
 /** The components which show picked items' names. */
 export type PickerComponent = 'umbContentName' | 'umbMemberName' | 'umbElementName';
-export const PICKER_COMPONENTS: ReadonlyArray<string> = ['umbContentName', 'umbMemberName', 'umbElementName'];
 
-const KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const UDI = /^umb:\/\/[\w-]+\/([0-9a-f]{32}|[0-9a-f-]{36})$/i;
+/**
+ * A GUID, as the backoffice's `UmbId.validate` (uuid's `validate`) accepts: versions 1 to 8, plus
+ * the nil and max GUIDs.
+ */
+const GUID = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/i;
+const UDI = /^umb:\/\/[\w-]+\/([0-9a-f]{32})$/i;
 
 /** Names by made-up key. A name always gets the same key, so this only ever holds one entry per name. */
 const names = new Map<string, string>();
 
-/** A key or UDI, i.e. something Umbraco would look a name up for. */
+/** A key or UDI, i.e. something Umbraco would look a name up for (or not a placeholder name, anyway). */
 export function isKey(value: string) {
-  return KEY.test(value) || UDI.test(value);
+  return GUID.test(value) || UDI.test(value);
 }
 
 /** A made-up key for a placeholder name, shaped like a real one. The same name always gets the same key. */
@@ -33,32 +36,40 @@ export function keyForName(name: string) {
   return key;
 }
 
-/** The placeholder name a made-up key (or UDI) stands for, if it's one of ours. */
-export function nameForKey(key: string) {
-  const udi = UDI.exec(key);
-  const guid = udi ? udi[1].replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5') : key;
-  return names.get(guid.toLowerCase());
+/** The placeholder name a made-up key stands for, or the key itself if it isn't one of ours. */
+function nameForKey(key: string) {
+  return names.get(key.toLowerCase()) ?? key;
 }
+
+/** A key as given, or a made-up one for a placeholder name. */
+const toKey = (item: string) => (isKey(item) ? item : keyForName(item));
 
 /**
  * Turns placeholder names (a name, or an array of them) into the value the picker for `component`
- * would hold, with made-up keys. Anything else (e.g. real keys, or objects) is left as it is.
+ * would hold, with made-up keys. Each item is converted on its own: keys (and UDIs) stay as they
+ * are, names get made-up keys. Anything else (e.g. objects) is left as it is.
  *
- * - `umbMemberName`: a member picker, which holds a comma-separated string of keys.
+ * - `umbMemberName`: a member picker, which holds a comma-separated string of keys. Names given as
+ *   a comma-separated string (e.g. `"Joe, Lotte"`) are one member each, as the real component splits them.
  * - `umbElementName`: an element picker, which holds an array of keys.
  * - Otherwise: a multinode treepicker, which holds an array of `{ type, unique }`.
  */
 export function toPickedValue(value: unknown, component?: PickerComponent): unknown {
   const items = Array.isArray(value) ? value : typeof value === 'string' && value !== '' ? [value] : undefined;
-  if (!items || !items.every((x) => typeof x === 'string') || items.some(isKey)) return value;
-  const keys = (items as Array<string>).filter((x) => x !== '').map(keyForName);
+  if (!items || !items.every((x) => typeof x === 'string')) return value;
+  const strings = (items as Array<string>).filter((x) => x !== '');
   switch (component) {
     case 'umbMemberName':
-      return keys.join(',');
+      return strings
+        .flatMap((x) => x.split(','))
+        .map((x) => x.trim())
+        .filter((x) => x)
+        .map(toKey)
+        .join(',');
     case 'umbElementName':
-      return keys;
+      return strings.map(toKey);
     default:
-      return keys.map((unique) => ({ type: 'document', unique }));
+      return strings.map((x) => (isKey(x) ? x : { type: 'document', unique: keyForName(x) }));
   }
 }
 
@@ -82,28 +93,80 @@ export function withPickedKeys<T extends Record<string, unknown>>(values: T, pic
   return result as T;
 }
 
-/** The names a picker's value stands for: placeholder names for made-up keys, otherwise as given. */
-export function pickedNames(value: unknown): Array<string> {
-  const items = Array.isArray(value) ? value : value ? [value] : [];
-  return items.flatMap(namesOf).filter((x) => x);
+/**
+ * The names `component` (e.g. `umbContentName`) would show for a picker's value, getting the keys
+ * out of it as the real component does (Umbraco 18.3.3), and looking up the placeholder names the
+ * playground made them up for:
+ *
+ * - `umbContentName`: an array of keys or `{ unique }`/`{ mediaKey }`, or a single key string.
+ * - `umbElementName`: an array of keys or `{ unique }`, or a single key string.
+ * - `umbMemberName`: as well as those, comma-separated keys and UDIs.
+ *
+ * Plain names (as embeds without `kinds`, and older links, give) aren't keys at all, so they're
+ * shown as they are, as they always have been, as are `{ name, url }` links (`umbLink`).
+ */
+export function pickedNames(value: unknown, component?: string): Array<string> {
+  if (!value) return [];
+  const items = Array.isArray(value) ? value : [value];
+  if (component === 'umbMemberName') return items.flatMap(memberNames);
+  if (component === 'umbContentName' || component === 'umbElementName') {
+    // A single string is read as one key: not a UDI, or a comma-separated list
+    if (!Array.isArray(value)) return typeof value === 'string' ? stringName(value, false) : objectName(value, component);
+    return items.flatMap((item) => (typeof item === 'string' ? stringName(item, false) : objectName(item, component)));
+  }
+  return items.map(plainName).filter((x) => x);
 }
 
-function namesOf(item: unknown): Array<string> {
-  if (typeof item === 'string') {
-    // e.g. a member picker's comma-separated keys
-    const tokens = item.split(',').map((x) => x.trim());
-    // Plain names (as in older links and embeds) are shown as they are
-    if (!tokens.every(isKey)) return [item];
-    return tokens.map((key) => nameForKey(key) ?? key);
-  }
+/** The GUID in a key, or (when `udis`) a UDI, as the real components read them. */
+function guidOf(token: string, udis: boolean): string | undefined {
+  if (GUID.test(token)) return token;
+  const udi = udis ? UDI.exec(token) : null;
+  const guid = udi?.[1].replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+  return guid && GUID.test(guid) ? guid : undefined;
+}
+
+/** A key's name; nothing for a UDI the component can't read; a plain name as it is. */
+function stringName(item: string, udis: boolean): Array<string> {
+  const guid = guidOf(item, udis);
+  if (guid) return [nameForKey(guid)];
+  return UDI.test(item) || !item ? [] : [item];
+}
+
+function objectName(item: unknown, component: string): Array<string> {
+  if (!item || typeof item !== 'object') return [];
+  const { unique, mediaKey } = item as { unique?: unknown; mediaKey?: unknown };
+  const key = unique ?? (component === 'umbContentName' ? mediaKey : undefined);
+  return keyedObjectName(item, typeof key === 'string' ? guidOf(key, false) : undefined);
+}
+
+/** One of our keys' placeholder name, otherwise the object's own name, as before (or the key itself). */
+function keyedObjectName(item: object, key: string | undefined): Array<string> {
+  const name = (key && names.get(key.toLowerCase())) || plainName(item) || key;
+  return name ? [name] : [];
+}
+
+function memberNames(item: unknown): Array<string> {
   if (item && typeof item === 'object') {
-    const { name, url, unique, mediaKey } = item as { name?: unknown; url?: unknown; unique?: unknown; mediaKey?: unknown };
-    if (typeof name === 'string' && name) return [name];
-    const key = unique ?? mediaKey;
-    if (typeof key === 'string' && key) return namesOf(key);
-    return typeof url === 'string' && url ? [url] : [];
+    const { unique } = item as { unique?: unknown };
+    if (typeof unique === 'string' && unique.includes(',')) return memberNames(unique);
+    return keyedObjectName(item, typeof unique === 'string' ? guidOf(unique.trim(), true) : undefined);
   }
-  return [];
+  if (typeof item !== 'string') return [];
+  const tokens = item.split(',').map((x) => x.trim()).filter((x) => x);
+  // Plain names (e.g. "Joe, Lotte" from an older embed) are shown as they are
+  if (!tokens.some(isKey)) return item ? [item] : [];
+  // Otherwise, as the real component: only the keys and UDIs
+  return tokens.flatMap((token) => (isKey(token) ? stringName(token, true) : []));
+}
+
+/** How names were always shown: a string as it is, an object by its `name` or `url`. */
+function plainName(item: unknown): string {
+  if (typeof item === 'string') return item;
+  if (item && typeof item === 'object') {
+    const { name, url } = item as { name?: string; url?: string };
+    return name || url || '';
+  }
+  return '';
 }
 
 /** A 32-bit hash of a string (cyrb53's mixing, with a seed). */
@@ -119,7 +182,16 @@ function hash(text: string, seed: number) {
   return h1 >>> 0;
 }
 
-/** The component a property's names are shown with, which decides the shape of its value. */
-export function pickerOf(usage: { pickers: Set<string> } | undefined) {
-  return usage ? ([...usage.pickers][0] as PickerComponent | undefined) : undefined;
+/** Most widely readable first: see `pickerOf`. */
+const PICKER_PREFERENCE: Array<PickerComponent> = ['umbContentName', 'umbElementName', 'umbMemberName'];
+
+/**
+ * The component a property's names are shown with, which decides the shape of its value. When an
+ * alias is used with more than one, it's the first of `umbContentName`, `umbElementName` and
+ * `umbMemberName`, whatever order the template uses them in: a multinode treepicker's
+ * `[{ type, unique }]` can be read by all three components, and an element picker's `[key]` by all
+ * three too, but a member picker's comma-separated string only by `umbMemberName`.
+ */
+export function pickerOf(usage: { pickers: Set<string> } | undefined): PickerComponent | undefined {
+  return usage ? PICKER_PREFERENCE.find((c) => usage.pickers.has(c)) : undefined;
 }

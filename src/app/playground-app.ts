@@ -232,7 +232,14 @@ export class UfmPlaygroundAppElement extends LitElement {
     }
   }
 
-  /** Picked items are given to templates as keys, as in Umbraco, so an expression showing them doesn't show their names. */
+  /** The picked items notes added to the current analysis, so they can be replaced. */
+  #pickerDiagnostics = new WeakSet<Diagnostic>();
+
+  /**
+   * Picked items are given to templates as keys, as in Umbraco, so a template printing them (or an
+   * item of them) as text doesn't show their names. Only where it prints them: `${ page.length }`,
+   * `${ page ? 'Yes' : 'No' }` and `${ page.map(…) }` are fine.
+   */
   #addPickerDiagnostics(analysis: Analysis) {
     analysis.diagnostics = analysis.diagnostics.filter((d) => !this.#pickerDiagnostics.has(d));
     const block = this._blocks[0];
@@ -242,19 +249,23 @@ export class UfmPlaygroundAppElement extends LitElement {
       umbMemberName: 'a string of comma-separated keys',
       umbElementName: '["…"]',
     };
-    for (const [alias, usage] of analysis.properties) {
-      if (!usage.direct || block.props.get(alias)?.kind !== 'names') continue;
-      const component = pickerOf(usage) ?? 'umbContentName';
-      const diagnostic: Diagnostic = {
-        severity: 'info',
-        message: `"${alias}" holds picked items, which Umbraco gives templates as keys (${shapes[component]}) rather than names, so \${ ${alias} } or {=${alias}} won't show their names. Use {${component}: ${alias}} for those.`,
-      };
+    const add = (message: string) => {
+      const diagnostic: Diagnostic = { severity: 'info', message };
       this.#pickerDiagnostics.add(diagnostic);
       analysis.diagnostics.push(diagnostic);
+    };
+    for (const [alias, usage] of analysis.properties) {
+      if (!usage.printed || block.props.get(alias)?.kind !== 'names') continue;
+      const component = pickerOf(usage) ?? 'umbContentName';
+      add(
+        `"${alias}" holds picked items, which Umbraco gives templates as keys (${shapes[component]}) rather than names, so \${ ${alias} } or {=${alias}} won't show their names. Use {${component}: ${alias}} for those.`,
+      );
+    }
+    for (const [alias, usage] of analysis.settings) {
+      if (!usage.printed || block.settings.get(alias)?.kind !== 'names') continue;
+      add(`"$settings.${alias}" holds picked items, which Umbraco gives templates as keys (${shapes.umbContentName}) rather than names, so \${ $settings.${alias} } won't show their names.`);
     }
   }
-
-  #pickerDiagnostics = new WeakSet<Diagnostic>();
 
   // ---- State --------------------------------------------------------------------------------
 

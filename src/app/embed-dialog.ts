@@ -70,14 +70,23 @@ export class UfmEmbedDialogElement extends LitElement {
     this._options = { ...this._options, [option]: value };
   }
 
+  /** The kinds of value, if the template uses any properties. */
+  get #kinds() {
+    const kinds = this.#state?.kinds;
+    return kinds && Object.keys(kinds).length ? kinds : undefined;
+  }
+
   get #code() {
     if (!this.#state) return '';
     const { showTemplate, editable, playground, icon, script, fixedVersion } = this._options;
     const mode = this.#state.mode ?? 'block';
+    const kinds = this.#kinds;
     const attributes = [
       fixedVersion ? `version="${MAJOR}"` : '',
       `template="${attributeValue(this.#state.template, '"')}"`,
       `values='${attributeValue(JSON.stringify(this.#state.values ?? {}), "'")}'`,
+      // The kinds of value, so the embed gives the template values as the playground does
+      kinds ? `kinds='${attributeValue(JSON.stringify(kinds), "'")}'` : '',
       mode === 'block' ? '' : `mode="${mode}"`,
       mode === 'block' && icon && icon !== DEFAULT_ICON ? `icon="${attributeValue(icon, '"')}"` : '',
       editable ? 'editable' : showTemplate ? 'show-template' : '',
@@ -132,6 +141,7 @@ export class UfmEmbedDialogElement extends LitElement {
           ? html`<ufm-preview-core
               .template=${this.#state.template}
               .values=${this.#state.values}
+              .kinds=${this.#kinds}
               .mode=${mode}
               .icon=${icon || DEFAULT_ICON}
               .showTemplate=${showTemplate}
