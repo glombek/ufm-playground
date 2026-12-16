@@ -17,6 +17,10 @@ export interface AliasUsage {
   nestedAliases: Set<string>;
   /** Properties accessed on the value, e.g. `colour.label`. */
   members: Set<string>;
+  /** The components showing picked items' names it's used with, e.g. `umbContentName`. */
+  pickers: Set<string>;
+  /** Whether its value is used as it is (in an expression or `umbValue`), not just through a component that looks names up. */
+  direct: boolean;
 }
 
 export interface Diagnostic {
@@ -127,7 +131,7 @@ function withRange(analysis: Analysis, match: RegExpMatchArray, analyseToken: ()
 function usage(map: Map<string, AliasUsage>, alias: string): AliasUsage {
   let entry = map.get(alias);
   if (!entry) {
-    entry = { alias, hints: new Set(), nestedAliases: new Set(), members: new Set() };
+    entry = { alias, hints: new Set(), nestedAliases: new Set(), members: new Set(), pickers: new Set(), direct: false };
     map.set(alias, entry);
   }
   return entry;
@@ -159,8 +163,11 @@ function analyseComponent(prefix: string, content: string, source: string, analy
   }
 
   const entry = usage(analysis.properties, alias);
-  if (['umbContentName', 'umbMemberName', 'umbElementName'].includes(component.alias)) entry.hints.add('names');
-  if (component.alias === 'umbLink') entry.hints.add('links');
+  if (['umbContentName', 'umbMemberName', 'umbElementName'].includes(component.alias)) {
+    entry.hints.add('names');
+    entry.pickers.add(component.alias);
+  } else if (component.alias === 'umbLink') entry.hints.add('links');
+  else entry.direct = true;
 
   for (const filter of filters) {
     const [name] = filter.split(':').map((x) => x.trim());
@@ -255,6 +262,7 @@ function walk(node: Node | undefined, scope: Set<string>, ctx: WalkContext, pare
         return;
       }
       const entry = usage(analysis.properties, name);
+      entry.direct = true;
       if (parentHint) entry.hints.add(parentHint);
       return entry;
     }
@@ -263,6 +271,7 @@ function walk(node: Node | undefined, scope: Set<string>, ctx: WalkContext, pare
       // $settings.alias
       if (node.receiver?.type === 'ID' && node.receiver.value === '$settings') {
         const entry = usage(analysis.settings, node.name);
+        entry.direct = true;
         if (parentHint) entry.hints.add(parentHint);
         return entry;
       }

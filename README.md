@@ -18,7 +18,7 @@ In the backoffice, UFM is wired up by the extension registry and a global contex
 - creates one UFM context and provides it to the whole page,
 - registers the backoffice's English translations, for `umbLocalize`.
 
-The `umbContentName`, `umbMemberName`, `umbElementName` and `umbLink` components look picked items up with the Management API, so they're swapped for a stand-in (`src/ufm/placeholder-name.component.ts`) that renders names straight from the values.
+The `umbContentName`, `umbMemberName`, `umbElementName` and `umbLink` components look picked items up with the Management API, so they're swapped for a stand-in (`src/ufm/placeholder-name.component.ts`). Templates are given picked items as Umbraco would give them, with keys rather than names (e.g. `[{ "type": "document", "unique": "…" }]` for a content picker), so `${ page[0] }` doesn't show a name in the playground either. The keys are made up from the placeholder names, which are kept out of the values (in `src/ufm/picked.ts`) for the stand-in to look up. Links (`umbLink`) already hold their names, as in Umbraco. Shared links and embeds still store picked items as names (`{"page": ["Contact us"]}`).
 
 `src/ufm/ui.ts` loads the UUI component library, its theme and font, and Umbraco's icons, so templates can use `<uui-tag>`, `<umb-icon>` and friends.
 
@@ -106,3 +106,4 @@ It's built on its own, as a self-contained script (`vite.bookmarklet.config.ts`)
 
 - When a template using a filter pipe in an expression (e.g. `${ bodyText | stripHtml }`) is replaced, Umbraco's `<umb-ufm-js-expression>` element re-evaluates as it's removed, after it's lost access to the filters, and logs `… is not a function`. It doesn't affect what's rendered.
 - Placeholder names for pickers are just the text you enter: nothing is looked up, and the real components don't always keep the picked order.
+- Picked items' keys are shaped like a multinode treepicker's value, unless they're shown with `umbMemberName` (a member picker's comma-separated keys) or `umbElementName` (an element picker's array of keys). A single content picker (a key string) or a media picker (`[{ "mediaKey": "…", … }]`) would look different.

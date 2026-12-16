@@ -6,7 +6,9 @@
  *   <ufm-preview template="Call to action: {umbContentName: page}" values='{"page": "Contact us"}'></ufm-preview>
  *
  * - `values`: a JSON object of property values (plus `$settings`), or an array of them for several
- *   blocks. Any alias the template uses that isn't given gets a placeholder value.
+ *   blocks. Any alias the template uses that isn't given gets a placeholder value. Picked items are
+ *   given as names (e.g. `{"page": ["Contact us"]}`), which are swapped for made-up keys, as
+ *   templates would see in Umbraco.
  * - `mode`: `block` (default), `collection` or `description`.
  * - `icon`: the block's icon, e.g. `icon-document`.
  * - `show-template`: also show the template.
@@ -15,7 +17,8 @@
  */
 import { css, html, LitElement, nothing } from '@umbraco-cms/backoffice/external/lit';
 import { analyse } from '../analysis/analyse.js';
-import { samplePlaceholder, toRuntimeValue } from '../analysis/placeholders.js';
+import { inferKind, samplePlaceholder, toRuntimeValue } from '../analysis/placeholders.js';
+import { pickerOf, withPickedKeys, type PickerComponent } from '../ufm/picked.js';
 import { getCatalogue, startUfm } from '../ufm/runtime.js';
 import { startIcons } from '../ufm/ui.js';
 import { playgroundUrl } from '../state.js';
@@ -46,7 +49,7 @@ export class UfmPreviewElement extends LitElement {
   icon = 'icon-document';
   showTemplate = false;
   playground = false;
-  /** When set, values are used as-is, with no placeholders added (the playground does its own). */
+  /** When set, values are used as-is, with no placeholders added or picked names swapped for keys (the playground does its own). */
   exactValues = false;
 
   private _items?: Array<Values>;
@@ -92,6 +95,11 @@ export class UfmPreviewElement extends LitElement {
 
     // Fill in placeholders for anything the template uses that wasn't given
     const analysis = analyse(this.#template, await getCatalogue());
+    // Picked items' names are swapped for keys, as Umbraco would have (see picked.ts)
+    const pickers = new Map<string, PickerComponent | undefined>();
+    for (const [prefix, usages] of [['', analysis.properties], ['$settings.', analysis.settings]] as const) {
+      for (const [alias, usage] of usages) if (inferKind(usage) === 'names') pickers.set(prefix + alias, pickerOf(usage));
+    }
     return given.map((values, index) => {
       const item: Values = { ...values };
       for (const [alias, usage] of analysis.properties) {
@@ -105,7 +113,7 @@ export class UfmPreviewElement extends LitElement {
         item.$settings = settings;
       }
       item.$index ??= index;
-      return item;
+      return withPickedKeys(item, pickers);
     });
   }
 
