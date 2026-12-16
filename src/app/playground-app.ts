@@ -17,6 +17,7 @@ import './embed-dialog.js';
 import { setUfmLanguageData } from '../editors/ufm-language/data.js';
 import { track } from '../analytics.js';
 import { decodeState, encodeState, type PlaygroundState } from '../state.js';
+import { issueUrl } from './issue-link.js';
 import { fixedVersionUrl, getDeployedVersions, inVersionFolder, latestVersionUrl, MAJOR, UMBRACO_VERSION, type DeployedVersion, type DeployedVersions } from '../versions.js';
 import { getCatalogue, getTerms, hasTerm, startUfm } from '../ufm/runtime.js';
 import { iconNames } from '../ufm/ui.js';
@@ -341,6 +342,17 @@ export class UfmPlaygroundAppElement extends LitElement {
     setTimeout(() => (this._copied = false), 2000);
   }
 
+  /**
+   * Opens a new GitHub issue with the Umbraco version and a link to the example, on this version's
+   * own folder so it opens the same major. It's built when needed, rather than on every render, as
+   * a big state makes a big URL. Examples from a real site (via the bookmarklet) aren't included.
+   */
+  #reportIssue() {
+    const example = this._exact ? undefined : `${fixedVersionUrl()}#${encodeState(this.#state(false))}`;
+    window.open(issueUrl(UMBRACO_VERSION, example), '_blank', 'noopener');
+    track('Report issue', { fromSite: this._exact });
+  }
+
   #onVersion(e: Event) {
     const major = (e.target as HTMLElement & { value: string }).value;
     if (!this._versions || major === MAJOR) return;
@@ -395,6 +407,16 @@ export class UfmPlaygroundAppElement extends LitElement {
                history.pushState unless they have a target, so this one needs one to navigate -->
           <uui-button look="outline" color="default" label="Get the bookmarklet" title="Send labels from your Umbraco site to the playground" href="/bookmarklet/" target="_top">
             <uui-icon name="icon-bookmark"></uui-icon> Bookmarklet
+          </uui-button>
+          <uui-button
+            id="report-issue"
+            look="outline"
+            color="default"
+            label="Report an issue (opens in a new tab)"
+            title="Report a problem with the playground on GitHub (opens in a new tab)"
+            @click=${this.#reportIssue}
+            @auxclick=${(e: MouseEvent) => e.button === 1 && this.#reportIssue()}>
+            <uui-icon name="icon-bug"></uui-icon> Report an issue
           </uui-button>
         </div>
       </header>
