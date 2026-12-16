@@ -51,7 +51,7 @@ export const KINDS: Record<ValueKind, { label: string; description: string; icon
 const PRIORITY: Array<ValueKind> = ['links', 'names', 'blocks', 'richText', 'list', 'object', 'number', 'boolean', 'text'];
 
 export function inferKind(usage: AliasUsage): ValueKind {
-  if (usage.members.size > 0 && !usage.hints.has('links') && !usage.hints.has('blocks')) return 'object';
+  if (usage.members.size > 0 && !usage.hints.has('links') && !usage.hints.has('blocks') && !usage.hints.has('names')) return 'object';
   const kind = PRIORITY.find((kind) => usage.hints.has(kind)) ?? 'text';
   // Lists can't tell what made them, but the alias might
   return kind === 'list' && /tags?$/i.test(usage.alias) ? 'tags' : kind;

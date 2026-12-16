@@ -127,11 +127,71 @@ const blankOk = blank.empty === '' && blank.blankWarning;
 console.log(`${blankOk ? '✓' : '✗'} Blank label warning${blankOk ? '' : ` ${JSON.stringify(blank)}`}`);
 if (!blankOk) failures++;
 
+// Picked items are given to templates as keys, as Umbraco does (an array of { type, unique } for a
+// multinode treepicker, comma-separated keys for a member picker, an array of keys for an element
+// picker), not as the placeholder names, which only the name components show. Links still store
+// names, so old ones (like the issue's, #6) load as before.
+const PICKED = [
+  {
+    name: 'Picked items in an expression (old link)',
+    state: { template: '${ page[0] }', mode: 'block', values: { heading: 'Contact us', page: ['Thing 1', 'Thing 2', 'Cat (in hat)'] }, kinds: { page: 'names' } },
+    rows: ['[object Object]'],
+    info: true,
+  },
+  {
+    name: 'umbContentName still shows names',
+    state: { template: '{umbContentName: page} / ${ page[0].type } / ${ page.length }', values: { page: ['Thing 1', 'Thing 2', 'Cat (in hat)'] }, kinds: { page: 'names' } },
+    rows: ['Thing 1, Thing 2, Cat (in hat) / document / 3'],
+    info: true,
+  },
+  {
+    name: 'umbMemberName (comma-separated keys)',
+    state: { template: '{umbMemberName: m} (${ m.split(",").length })', values: { m: ['Joe', 'Lotte'] }, kinds: { m: 'names' } },
+    rows: ['Joe, Lotte (2)'],
+    info: true,
+  },
+  {
+    name: 'umbElementName (array of keys)',
+    state: { template: '{umbElementName: e}', values: { e: ['Summer sale', 'Free delivery'] }, kinds: { e: 'names' } },
+    rows: ['Summer sale, Free delivery'],
+    info: false,
+  },
+];
+const KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+for (const { name, state, rows: expectedRows, info } of PICKED) {
+  current = name;
+  await page.goto(`${base}#${encode(state)}`);
+  await page.reload();
+  await page.waitForTimeout(3000);
+  const { rows } = await readPreview();
+  const result = await page.evaluate(() => {
+    const app = document.querySelector('ufm-playground-app').shadowRoot;
+    const label = app.querySelector('ufm-block-list-editor').shadowRoot.querySelector('.block > .header umb-ufm-render');
+    return { value: label.value, info: [...app.querySelectorAll('ul.diagnostics li.info')].map((li) => li.textContent.trim()) };
+  });
+  const savedState = decode(await page.evaluate(() => location.hash));
+  const alias = Object.keys(state.kinds)[0];
+  const given = result.value[alias];
+  const keys = Array.isArray(given) ? given.map((x) => x?.unique ?? x) : String(given).split(',');
+  const ok =
+    JSON.stringify(rows) === JSON.stringify(expectedRows) &&
+    keys.length === state.values[alias].length &&
+    keys.every((k) => KEY.test(k)) &&
+    !JSON.stringify(result.value).includes(state.values[alias][0]) &&
+    result.info.some((m) => m.startsWith(`"${alias}" holds picked items`)) === info &&
+    JSON.stringify(savedState.values[alias]) === JSON.stringify(state.values[alias]) &&
+    savedState.kinds[alias] === 'names';
+  console.log(`${ok ? '✓' : '✗'} ${name}${ok ? '' : ` ${JSON.stringify({ rows, result, saved: savedState.values })}`}`);
+  if (!ok) failures++;
+}
+
 // embed.js from another origin. <ufm-preview> loads the version's renderer, <ufm-preview-core>.
 const { version: umbracoVersion } = await (await fetch(`${base}umbraco-version.json`)).json();
 const major = umbracoVersion.split('.')[0];
 const blogPages = {
   '/': `<ufm-preview template='{=heading} <uui-tag color="positive">New</uui-tag>' values='{"heading":"Embedded"}' playground></ufm-preview>`,
+  // Picked items given as names (as in the README and live posts) still show with umbContentName, but templates get keys
+  '/picked': `<ufm-preview template="Call to Action: {umbContentName: page}" values='{"page": "Contact us"}'></ufm-preview><ufm-preview template="{umbContentName: page} / \${ page[0].type }" values='{"page": ["Contact us", "About us"]}'></ufm-preview><ufm-preview template="{umbContentName: page}"></ufm-preview>`,
   // A version that isn't deployed doesn't stop the page using one that is
   '/versions': `<ufm-preview version="9" template="Nine"></ufm-preview><ufm-preview version="v${major}" template="{=heading}" values='{"heading":"Versioned"}'></ufm-preview>`,
 };
@@ -172,6 +232,14 @@ const [missing, versioned] = [await readEmbed(0), await readEmbed(1)];
 const versionsOk = missing.error === "There's no Umbraco 9 version of the UFM playground." && versioned.text === 'Versioned';
 console.log(`${versionsOk ? '✓' : '✗'} embed.js version attribute${versionsOk ? '' : ` ${JSON.stringify({ missing, versioned })}`}`);
 if (!versionsOk) failures++;
+
+current = 'embed picked items';
+await page.goto('http://localhost:4175/picked');
+await page.waitForTimeout(2000);
+const picked = [await readEmbed(0), await readEmbed(1), await readEmbed(2)].map((e) => e.text);
+const pickedOk = JSON.stringify(picked) === JSON.stringify(['Call to Action: Contact us', 'Contact us, About us / document', 'Contact us']);
+console.log(`${pickedOk ? '✓' : '✗'} embed.js picked items${pickedOk ? '' : ` ${JSON.stringify(picked)}`}`);
+if (!pickedOk) failures++;
 
 // Umbraco's <umb-ufm-js-expression> re-evaluates as it's removed, after it's lost the UFM context
 // (and so its filters), so an expression using a filter pipe throws "… is not a function" when a
